@@ -83,3 +83,31 @@ export function recordScore(score: number): number[] {
   }
   return updated;
 }
+
+export function clearAllUserData(): void {
+  try {
+    localStorage.removeItem(NOTEBOOK_KEY);
+    localStorage.removeItem(COMPLETED_KEY);
+    localStorage.removeItem(SCORES_KEY);
+    // Remove any other PlainAsk keys if present.
+    const toRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('plainask_')) toRemove.push(k);
+    }
+    toRemove.forEach((k) => localStorage.removeItem(k));
+  } catch {
+    // Ignore storage access errors gracefully.
+  }
+  try {
+    const sessionRemove: string[] = [];
+    for (let i = 0; i < sessionStorage.length; i += 1) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith('plainask_')) sessionRemove.push(k);
+    }
+    sessionRemove.forEach((k) => sessionStorage.removeItem(k));
+  } catch {
+    // Ignore storage access errors gracefully.
+  }
+}
+

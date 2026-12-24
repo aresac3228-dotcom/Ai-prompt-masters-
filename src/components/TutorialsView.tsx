@@ -1,30 +1,27 @@
 import { useState } from 'react';
-import {
-  ArrowLeft,
-  ArrowRight,
-  BookOpen,
-  Check,
-  CheckCircle2,
-  Loader2,
-} from 'lucide-react';
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Loader2 } from 'lucide-react';
 import { TUTORIAL_LESSONS } from '../data/tutorials';
-import { CheckAttemptResponse, NotebookEntry, TutorialLesson } from '../types';
+import { CheckAttemptResponse, NotebookEntry, TutorialLesson, UsageInfo } from '../types';
 import { MeaningMeter } from './MeaningMeter';
 
 interface TutorialsViewProps {
+  authToken: string;
   completedIds: string[];
   onCompleteTutorial: (lessonId: string) => void;
   onSaveEntry: (entry: Omit<NotebookEntry, 'id' | 'createdAt'>) => void;
   onRecordScore: (score: number) => void;
+  onUsageUpdate: (usage: UsageInfo) => void;
+  onAuthExpired: () => void;
 }
 
-const GUIDE_IMAGE = '/src/assets/images/tutorial_step_guide_1798096003428.jpg';
-
 export function TutorialsView({
+  authToken,
   completedIds,
   onCompleteTutorial,
   onSaveEntry,
   onRecordScore,
+  onUsageUpdate,
+  onAuthExpired,
 }: TutorialsViewProps) {
   const [activeLesson, setActiveLesson] = useState<TutorialLesson | null>(null);
   const [lessonStep, setLessonStep] = useState<1 | 2 | 3>(1);
@@ -33,7 +30,6 @@ export function TutorialsView({
   const [result, setResult] = useState<CheckAttemptResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [imageFailed, setImageFailed] = useState(false);
 
   function openLesson(lesson: TutorialLesson) {
     setActiveLesson(lesson);
@@ -55,7 +51,10 @@ export function TutorialsView({
     try {
       const response = await fetch('/api/check-attempt', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
           mode: activeLesson.practiceMode,
           intendedMeaning: activeLesson.intendedMeaning,
@@ -64,6 +63,11 @@ export function TutorialsView({
         }),
       });
       const data = await response.json();
+      if (data.usage) onUsageUpdate(data.usage);
+      if (response.status === 401) {
+        onAuthExpired();
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Could not check your exercise right now.');
       }
@@ -93,280 +97,264 @@ export function TutorialsView({
     const isCompleted = completedIds.includes(activeLesson.id);
 
     return (
-      <div className="space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <button
-            type="button"
-            onClick={() => setActiveLesson(null)}
-            className="inline-flex min-h-[40px] items-center gap-2 text-sm font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            All tutorials
-          </button>
-
-          <p className="text-sm text-[#64748B]">
-            Lesson {activeLesson.number} · {activeLesson.duration} · Step {lessonStep} of 3
-          </p>
+      <div className="animate-fade-up space-y-6">
+        <div className="space-y-3">
+          <div className="flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => setActiveLesson(null)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3 text-xs font-medium text-[#444746] transition-colors hover:bg-[#F0F4F9] whitespace-nowrap shrink-0"
+            >
+              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+              All tutorials
+            </button>
+            <span className="text-xs text-[#5F6368] tabular-nums">
+              Lesson {activeLesson.number} · Step {lessonStep} of 3
+            </span>
+          </div>
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EEF1F5]">
+            <div
+              className="h-full origin-left rounded-full bg-[#0B57D0] transition-transform duration-300"
+              style={{ transform: `scaleX(${lessonStep / 3})` }}
+            />
+          </div>
         </div>
 
-        <section className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-          <div className="border-b border-[#E2E8F0] pb-6">
-            <h1 className="font-display text-3xl font-semibold text-[#0F172A]">{activeLesson.title}</h1>
-            <p className="mt-2 max-w-2xl text-base text-[#475569]">{activeLesson.summary}</p>
+        <div className="space-y-2 border-b border-[#E8EAED] pb-5">
+          <h1 className="text-2xl font-semibold tracking-[-0.02em] text-[#1F1F1F]">
+            {activeLesson.title}
+          </h1>
+          <p className="text-sm leading-relaxed text-[#5F6368]">{activeLesson.summary}</p>
+        </div>
+
+        {lessonStep === 1 && (
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="rounded-2xl bg-[#F8F9FA] p-5">
+                <p className="text-xs font-medium text-[#5F6368]">Before (too vague)</p>
+                <p className="mt-2 text-sm text-[#444746]">“{activeLesson.badExample}”</p>
+              </div>
+              <div className="rounded-2xl bg-[#E8F0FE]/60 p-5">
+                <p className="text-xs font-medium text-[#0B57D0]">After (clear and helpful)</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm text-[#1F1F1F]">
+                  “{activeLesson.goodExample}”
+                </p>
+              </div>
+            </div>
+
+            <p className="text-sm leading-relaxed text-[#444746]">
+              <strong className="text-[#1F1F1F]">Why it works: </strong>
+              {activeLesson.whyItWorks}
+            </p>
+
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={() => setLessonStep(2)}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0B57D0] px-6 text-sm font-medium text-white hover:bg-[#0842A0] whitespace-nowrap shrink-0"
+              >
+                Try it yourself
+                <ArrowRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
           </div>
+        )}
 
-          {lessonStep === 1 && (
-            <div className="mt-6 space-y-6">
-              <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
-                <div className="space-y-2 rounded-xl bg-[#F8FAFC] p-5">
-                  <p className="text-sm font-semibold text-[#64748B]">Before (hard for AI to guess)</p>
-                  <p className="text-base text-[#334155]">“{activeLesson.badExample}”</p>
-                </div>
-                <div className="space-y-2 rounded-xl bg-[#EFF6FF] p-5">
-                  <p className="text-sm font-semibold text-[#0B5CAB]">After (clear and helpful)</p>
-                  <p className="whitespace-pre-wrap text-base text-[#0F172A]">“{activeLesson.goodExample}”</p>
-                </div>
-              </div>
+        {lessonStep === 2 && (
+          <div className="space-y-5">
+            <div className="rounded-2xl bg-[#F0F4F9] p-4">
+              <p className="text-xs font-medium text-[#5F6368]">Your goal</p>
+              <p className="mt-1 text-sm font-medium text-[#1F1F1F]">{activeLesson.intendedMeaning}</p>
+            </div>
 
-              <p className="max-w-2xl text-base leading-relaxed text-[#334155]">
-                <span className="font-semibold text-[#0F172A]">Why this works: </span>
-                {activeLesson.whyItWorks}
+            <div className="space-y-2">
+              <label htmlFor="lesson-practice" className="block text-sm font-medium text-[#1F1F1F]">
+                {activeLesson.practicePromptLabel}
+              </label>
+              <textarea
+                id="lesson-practice"
+                rows={5}
+                value={practiceText}
+                onChange={(e) => setPracticeText(e.target.value)}
+                className={`w-full rounded-2xl bg-[#F0F4F9] p-4 text-sm text-[#1F1F1F] focus:bg-white focus:ring-1 focus:ring-[#0B57D0] focus:outline-none ${
+                  activeLesson.practiceMode === 'code' ? 'font-mono leading-relaxed' : 'leading-relaxed'
+                }`}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setShowHint((prev) => !prev)}
+                className="text-xs font-medium text-[#0B57D0] hover:underline whitespace-nowrap shrink-0"
+              >
+                {showHint ? 'Hide hint' : 'Need a hint?'}
+              </button>
+              <span className="text-xs text-[#747775]">60%–70%+ meaning passes</span>
+            </div>
+
+            {showHint && (
+              <p className="rounded-xl bg-[#E8F0FE]/60 px-4 py-3 text-xs text-[#0842A0]">
+                {activeLesson.hint}
               </p>
+            )}
 
-              <div className="flex justify-end border-t border-[#E2E8F0] pt-6">
-                <button
-                  type="button"
-                  onClick={() => setLessonStep(2)}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0B5CAB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#094A8C] whitespace-nowrap shrink-0"
-                >
-                  Try it yourself
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
+            {error && (
+              <p className="rounded-xl bg-[#FCE8E6] px-4 py-3 text-xs text-[#B3261E]" role="alert">
+                {error}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setLessonStep(1)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-medium text-[#444746] hover:bg-[#F0F4F9] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Back
+              </button>
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleCheckPractice()}
+                className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0B57D0] px-6 text-sm font-medium text-white hover:bg-[#0842A0] disabled:opacity-60 whitespace-nowrap shrink-0"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                    Checking...
+                  </>
+                ) : (
+                  'Check my answer'
+                )}
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {lessonStep === 2 && (
-            <div className="mt-6 space-y-5">
-              <div className="rounded-xl bg-[#F8FAFC] p-5">
-                <p className="text-xs font-semibold text-[#64748B]">Your goal in plain words</p>
-                <p className="mt-1 text-base font-medium text-[#0F172A]">{activeLesson.intendedMeaning}</p>
-              </div>
+        {lessonStep === 3 && result && (
+          <div className="space-y-6">
+            <MeaningMeter score={result.meaningScore} status={result.status} label={result.verdictTitle} />
+            <p className="text-sm leading-relaxed text-[#1F1F1F]">{result.patientMessage}</p>
 
-              <div className="space-y-2">
-                <label htmlFor="lesson-practice" className="block text-base font-semibold text-[#0F172A]">
-                  {activeLesson.practicePromptLabel}
-                </label>
-                <textarea
-                  id="lesson-practice"
-                  rows={5}
-                  value={practiceText}
-                  onChange={(e) => setPracticeText(e.target.value)}
-                  className={`w-full rounded-xl border border-[#CBD5E1] bg-white p-4 text-base text-[#0F172A] focus:border-[#0B5CAB] focus:outline-none ${
-                    activeLesson.practiceMode === 'code' ? 'font-mono text-sm leading-relaxed' : 'leading-relaxed'
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[#5F6368]">Your attempt</p>
+                <pre
+                  className={`overflow-x-auto whitespace-pre-wrap rounded-2xl bg-[#F8F9FA] p-4 text-sm text-[#444746] ${
+                    activeLesson.practiceMode === 'code' ? 'font-mono' : 'font-sans'
                   }`}
-                />
+                >
+                  {practiceText}
+                </pre>
               </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <button
-                  type="button"
-                  onClick={() => setShowHint((prev) => !prev)}
-                  className="text-sm font-medium text-[#0B5CAB] hover:underline whitespace-nowrap shrink-0"
+              <div className="space-y-1.5">
+                <p className="text-xs font-medium text-[#0B57D0]">Clearer version</p>
+                <pre
+                  className={`overflow-x-auto whitespace-pre-wrap rounded-2xl bg-[#F0F4F9] p-4 text-sm text-[#1F1F1F] ${
+                    activeLesson.practiceMode === 'code' ? 'font-mono' : 'font-sans'
+                  }`}
                 >
-                  {showHint ? 'Hide hint' : 'Need a gentle hint?'}
-                </button>
-                <span className="text-xs text-[#64748B]">60%–70%+ meaning passes — we will polish it with you.</span>
+                  {result.correctedVersion}
+                </pre>
               </div>
+            </div>
 
-              {showHint && (
-                <p className="rounded-lg bg-[#EFF6FF] px-4 py-3 text-sm text-[#1E3A8A]">
-                  Hint: {activeLesson.hint}
-                </p>
-              )}
+            <p className="rounded-xl bg-[#E8F0FE]/60 px-4 py-3 text-xs text-[#0842A0]">
+              <strong>Takeaway:</strong> {result.encouragementTip}
+            </p>
 
-              {error && (
-                <p className="rounded-lg bg-[#FEF2F2] px-4 py-3 text-sm text-[#991B1B]" role="alert">
-                  {error}
-                </p>
-              )}
+            <p className="text-[11px] text-[#747775]">
+              PlainAsk is developing and will keep improving. AI can make mistakes — double-check
+              important details.
+            </p>
 
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setLessonStep(2)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-medium text-[#444746] hover:bg-[#F0F4F9] whitespace-nowrap shrink-0"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+                Practice again
+              </button>
+              <div className="flex items-center gap-3">
+                {isCompleted && (
+                  <span className="inline-flex items-center gap-1 text-xs font-medium text-[#047857]">
+                    <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                    Saved
+                  </span>
+                )}
                 <button
                   type="button"
-                  onClick={() => setLessonStep(1)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
+                  onClick={() => setActiveLesson(null)}
+                  className="inline-flex h-10 items-center rounded-full bg-[#0B57D0] px-6 text-sm font-medium text-white hover:bg-[#0842A0] whitespace-nowrap shrink-0"
                 >
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  Read example again
-                </button>
-
-                <button
-                  type="button"
-                  disabled={loading}
-                  onClick={handleCheckPractice}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0B5CAB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#094A8C] disabled:opacity-60 whitespace-nowrap shrink-0"
-                >
-                  {loading ? (
-                    <>
-                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                      Checking your answer...
-                    </>
-                  ) : (
-                    'Check my answer'
-                  )}
+                  Done
                 </button>
               </div>
             </div>
-          )}
-
-          {lessonStep === 3 && result && (
-            <div className="mt-6 space-y-6">
-              <MeaningMeter score={result.meaningScore} status={result.status} label={result.verdictTitle} />
-
-              <p className="text-base leading-relaxed text-[#0F172A]">{result.patientMessage}</p>
-
-              <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-[#475569]">Your attempt</p>
-                  <pre
-                    className={`overflow-x-auto whitespace-pre-wrap rounded-xl bg-[#F8FAFC] p-4 text-sm text-[#334155] ${
-                      activeLesson.practiceMode === 'code' ? 'font-mono' : 'font-sans text-base'
-                    }`}
-                  >
-                    {practiceText}
-                  </pre>
-                </div>
-                <div className="space-y-2">
-                  <p className="text-sm font-semibold text-[#0B5CAB]">Clearer recommended version</p>
-                  <pre
-                    className={`overflow-x-auto whitespace-pre-wrap rounded-xl bg-[#EFF6FF] p-4 text-sm text-[#0F172A] ${
-                      activeLesson.practiceMode === 'code' ? 'font-mono' : 'font-sans text-base'
-                    }`}
-                  >
-                    {result.correctedVersion}
-                  </pre>
-                </div>
-              </div>
-
-              <div className="rounded-xl bg-[#F8FAFC] p-5">
-                <p className="text-xs font-semibold text-[#0B5CAB]">Lesson takeaway</p>
-                <p className="mt-1 text-base text-[#0F172A]">{result.encouragementTip}</p>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-6">
-                <button
-                  type="button"
-                  onClick={() => setLessonStep(2)}
-                  className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
-                >
-                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                  Try practicing again
-                </button>
-
-                <div className="flex items-center gap-3">
-                  {isCompleted && (
-                    <span className="inline-flex items-center gap-1.5 text-sm font-medium text-[#047857]">
-                      <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
-                      Lesson saved
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setActiveLesson(null)}
-                    className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0B5CAB] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#094A8C] whitespace-nowrap shrink-0"
-                  >
-                    Back to tutorials
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-        </section>
+          </div>
+        )}
       </div>
     );
   }
 
+  const progressRatio =
+    TUTORIAL_LESSONS.length > 0 ? Math.min(1, completedIds.length / TUTORIAL_LESSONS.length) : 0;
+
   return (
-    <div className="space-y-8">
-      <section className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
-        <div className="flex flex-col justify-center space-y-4 lg:col-span-7">
-          <p className="text-sm font-medium text-[#0B5CAB]">
-            Guided practice · <span className="tabular-nums">{completedIds.length}</span> of{' '}
-            <span className="tabular-nums">{TUTORIAL_LESSONS.length}</span> completed
-          </p>
-          <h1 className="font-display text-4xl font-semibold leading-tight text-[#0F172A]">
-            Short, calm tutorials you can try right now
-          </h1>
-          <p className="max-w-xl text-base leading-relaxed text-[#475569]">
-            Each lesson takes 3 to 5 minutes. You will see one simple before-and-after example, then
-            practice in your own words with patient coaching.
-          </p>
+    <div className="animate-fade-up space-y-8">
+      <div className="space-y-3">
+        <h1 className="text-3xl font-semibold tracking-[-0.025em] text-[#1F1F1F]">Tutorials</h1>
+        <p className="text-sm text-[#5F6368] tabular-nums">
+          {completedIds.length} of {TUTORIAL_LESSONS.length} completed · Short 3–5 minute lessons you
+          can try right now.
+        </p>
+        <div className="h-1.5 w-full max-w-sm overflow-hidden rounded-full bg-[#EEF1F5]">
+          <div
+            className="h-full origin-left rounded-full bg-[#0B57D0] transition-transform duration-300"
+            style={{ transform: `scaleX(${progressRatio})` }}
+          />
         </div>
+      </div>
 
-        <div className="lg:col-span-5">
-          {!imageFailed ? (
-            <div className="h-full min-h-[200px] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF]">
-              <img
-                src={GUIDE_IMAGE}
-                alt="Index cards, a wooden pencil, and reading glasses resting on a calm light desk beside a blue linen folder."
-                referrerPolicy="no-referrer"
-                onError={() => setImageFailed(true)}
-                className="h-full w-full object-cover"
-              />
-            </div>
-          ) : (
-            <div className="flex h-full min-h-[200px] flex-col items-center justify-center rounded-2xl border border-[#E2E8F0] bg-[#EFF6FF] p-8 text-center">
-              <BookOpen className="mb-3 h-8 w-8 text-[#0B5CAB]" aria-hidden="true" />
-              <p className="font-display text-lg font-medium text-[#0F172A]">Step-by-step lessons</p>
-            </div>
-          )}
-        </div>
-      </section>
-
-      <section className="divide-y divide-[#E2E8F0] rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF]">
+      <div className="space-y-2.5">
         {TUTORIAL_LESSONS.map((lesson) => {
           const done = completedIds.includes(lesson.id);
           return (
-            <div
+            <button
               key={lesson.id}
-              className="flex flex-col justify-between gap-4 p-6 transition-colors hover:bg-[#F8FAFC] sm:flex-row sm:items-center"
+              type="button"
+              onClick={() => openLesson(lesson)}
+              className="group flex w-full items-center justify-between gap-4 rounded-2xl border border-[#E6EAF0] bg-[#FFFFFF] p-5 text-left transition-[background-color,border-color,transform] duration-150 hover:-translate-y-0.5 hover:border-[#CFD7E3] hover:bg-[#F7F9FC]"
             >
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[#64748B]">
-                  <span className="font-mono font-medium text-[#0B5CAB] tabular-nums">
-                    Lesson {lesson.number}
-                  </span>
-                  <span aria-hidden="true">·</span>
+              <div className="space-y-1">
+                <p className="text-xs text-[#5F6368]">
+                  <span className="font-mono text-[#0B57D0] tabular-nums">Lesson {lesson.number}</span>
+                  <span className="mx-2" aria-hidden="true">·</span>
                   <span>{lesson.focus}</span>
-                  <span aria-hidden="true">·</span>
+                  <span className="mx-2" aria-hidden="true">·</span>
                   <span>{lesson.duration}</span>
                   {done && (
                     <>
-                      <span aria-hidden="true">·</span>
+                      <span className="mx-2" aria-hidden="true">·</span>
                       <span className="inline-flex items-center gap-1 font-medium text-[#047857]">
-                        <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                        Completed
+                        <Check className="h-3 w-3" aria-hidden="true" />
+                        Done
                       </span>
                     </>
                   )}
-                </div>
-                <h2 className="font-display text-xl font-semibold text-[#0F172A]">{lesson.title}</h2>
-                <p className="max-w-2xl text-sm leading-relaxed text-[#475569]">{lesson.summary}</p>
+                </p>
+                <h2 className="text-base font-medium text-[#1F1F1F]">{lesson.title}</h2>
+                <p className="text-xs leading-relaxed text-[#5F6368]">{lesson.summary}</p>
               </div>
-
-              <button
-                type="button"
-                onClick={() => openLesson(lesson)}
-                className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-5 py-2 text-sm font-medium text-[#0F172A] transition-colors hover:border-[#0B5CAB] hover:text-[#0B5CAB] whitespace-nowrap shrink-0"
-              >
-                {done ? 'Practice again' : 'Start lesson'}
-                <ArrowRight className="h-4 w-4" aria-hidden="true" />
-              </button>
-            </div>
+              <ArrowRight className="h-4 w-4 shrink-0 text-[#5F6368]" aria-hidden="true" />
+            </button>
           );
         })}
-      </section>
+      </div>
     </div>
   );
 }

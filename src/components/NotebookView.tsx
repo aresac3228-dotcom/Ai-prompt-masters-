@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Check, Copy, Trash2, Volume2, BookOpen } from 'lucide-react';
+import { Check, Copy, Trash2, Volume2 } from 'lucide-react';
 import { NotebookEntry } from '../types';
 import { TUTORIAL_LESSONS } from '../data/tutorials';
 import { isReadAloudSupported, speakText } from '../lib/speech';
+import { formatDateTime24h } from '../lib/clock';
 
 interface NotebookViewProps {
   entries: NotebookEntry[];
@@ -39,66 +40,58 @@ export function NotebookView({
   }
 
   function formatDate(iso: string): string {
-    try {
-      return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(
-        new Date(iso),
-      );
-    } catch {
-      return '';
-    }
+    return formatDateTime24h(iso);
   }
 
   function kindLabel(kind: NotebookEntry['kind']): string {
-    if (kind === 'code_check') return 'Meaning check';
+    if (kind === 'code_check') return 'Code Check';
     if (kind === 'tutorial') return 'Tutorial';
     return 'Prompt';
   }
 
   return (
-    <div className="space-y-8">
-      <section className="max-w-2xl space-y-2">
-        <p className="text-sm font-medium text-[#0B5CAB]">Saved on this device</p>
-        <h1 className="font-display text-4xl font-semibold text-[#0F172A]">My Notebook</h1>
-        <p className="text-base text-[#475569]">
-          Your saved prompts, corrected code notes, and small habits to remember — ready to copy anytime.
+    <div className="animate-fade-up space-y-8">
+      <div className="space-y-2">
+        <h1 className="text-3xl font-semibold tracking-[-0.025em] text-[#1F1F1F]">Saved Notes</h1>
+        <p className="text-sm text-[#5F6368]">
+          Kept only during this session — signing out clears all saved notes and progress.
         </p>
-      </section>
+      </div>
 
-      {/* Clean 4-column unboxed progress strip */}
-      <section className="grid grid-cols-2 gap-6 border-y border-[#E2E8F0] py-6 sm:grid-cols-4">
+      {/* Compact clean stats row */}
+      <div className="grid grid-cols-2 gap-4 rounded-2xl border border-[#E6EAF0] bg-[#F7F9FC] p-5 sm:grid-cols-4">
         <div>
-          <p className="text-xs text-[#64748B]">Saved notes</p>
-          <p className="mt-1 font-mono text-3xl font-medium text-[#0F172A] tabular-nums">
+          <p className="text-xs text-[#5F6368]">Saved</p>
+          <p className="mt-1 font-mono text-2xl font-medium text-[#1F1F1F] tabular-nums">
             {entries.length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#64748B]">Tutorials finished</p>
-          <p className="mt-1 font-mono text-3xl font-medium text-[#0F172A] tabular-nums">
-            {completedTutorialIds.length}
-            <span className="text-base text-[#94A3B8]">/{TUTORIAL_LESSONS.length}</span>
+          <p className="text-xs text-[#5F6368]">Lessons done</p>
+          <p className="mt-1 font-mono text-2xl font-medium text-[#1F1F1F] tabular-nums">
+            {completedTutorialIds.length}/{TUTORIAL_LESSONS.length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#64748B]">Practice checks</p>
-          <p className="mt-1 font-mono text-3xl font-medium text-[#0F172A] tabular-nums">
+          <p className="text-xs text-[#5F6368]">Checks</p>
+          <p className="mt-1 font-mono text-2xl font-medium text-[#1F1F1F] tabular-nums">
             {scores.length}
           </p>
         </div>
         <div>
-          <p className="text-xs text-[#64748B]">Average meaning</p>
-          <p className="mt-1 font-mono text-3xl font-medium text-[#0F172A] tabular-nums">
+          <p className="text-xs text-[#5F6368]">Avg meaning</p>
+          <p className="mt-1 font-mono text-2xl font-medium text-[#1F1F1F] tabular-nums">
             {avgScore !== null ? `${avgScore}%` : '—'}
           </p>
         </div>
-      </section>
+      </div>
 
       {entries.length > 0 && (
-        <div className="inline-flex flex-wrap items-center gap-1 rounded-lg bg-[#E2E8F0]/60 p-1" role="tablist">
+        <div className="inline-flex flex-wrap rounded-xl bg-[#F0F4F9] p-1" role="tablist">
           {[
-            { id: 'all' as const, label: 'All notes' },
+            { id: 'all' as const, label: 'All' },
             { id: 'prompt' as const, label: 'Prompts' },
-            { id: 'code_check' as const, label: 'Meaning checks' },
+            { id: 'code_check' as const, label: 'Code Check' },
             { id: 'tutorial' as const, label: 'Tutorials' },
           ].map((tab) => (
             <button
@@ -107,8 +100,10 @@ export function NotebookView({
               role="tab"
               aria-selected={filter === tab.id}
               onClick={() => setFilter(tab.id)}
-              className={`min-h-[36px] rounded-md px-3.5 py-1.5 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                filter === tab.id ? 'bg-white text-[#0F172A] shadow-xs' : 'text-[#475569] hover:text-[#0F172A]'
+              className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                filter === tab.id
+                  ? 'bg-white text-[#1F1F1F] shadow-[0_1px_2px_rgba(16,24,40,0.08)]'
+                  : 'text-[#5F6368] hover:text-[#1F1F1F]'
               }`}
             >
               {tab.label}
@@ -118,51 +113,40 @@ export function NotebookView({
       )}
 
       {filteredEntries.length === 0 ? (
-        <section className="flex flex-col items-center justify-center rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] px-6 py-14 text-center">
-          <BookOpen className="mb-3 h-8 w-8 text-[#94A3B8]" aria-hidden="true" />
-          <h2 className="font-display text-2xl font-semibold text-[#0F172A]">
-            {entries.length === 0 ? 'Your notebook is empty for now' : 'No notes in this section yet'}
+        <div className="rounded-2xl bg-[#F8F9FA] px-6 py-12 text-center">
+          <h2 className="text-base font-medium text-[#1F1F1F]">
+            {entries.length === 0 ? 'No saved notes yet' : 'Nothing in this filter yet'}
           </h2>
-          <p className="mt-2 max-w-md text-sm text-[#475569]">
-            Translate your everyday words into a clear prompt or finish a tutorial, and click Save to keep it here.
+          <p className="mt-1 text-sm text-[#5F6368]">
+            Save a clear prompt or finish a tutorial to see it here.
           </p>
           <button
             type="button"
             onClick={onStartTranslator}
-            className="mt-6 min-h-[44px] rounded-lg bg-[#0B5CAB] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#094A8C] whitespace-nowrap shrink-0"
+            className="mt-5 h-10 rounded-full bg-[#0B57D0] px-5 text-sm font-medium text-white hover:bg-[#0842A0] whitespace-nowrap shrink-0"
           >
-            Go to Translator
+            Start a new chat
           </button>
-        </section>
+        </div>
       ) : (
-        <section className="divide-y divide-[#E2E8F0] rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF]">
+        <div className="divide-y divide-[#E8EAED]">
           {filteredEntries.map((entry) => (
-            <article key={entry.id} className="space-y-4 p-6">
-              <div className="flex flex-wrap items-start justify-between gap-4">
-                <div className="space-y-1">
-                  <p className="text-xs text-[#64748B]">
-                    {kindLabel(entry.kind)}
-                    <span className="mx-2" aria-hidden="true">
-                      ·
-                    </span>
-                    {formatDate(entry.createdAt)}
+            <article key={entry.id} className="space-y-3 py-6">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-xs text-[#5F6368]">
+                    {kindLabel(entry.kind)} · {formatDate(entry.createdAt)}
                     {typeof entry.score === 'number' && (
-                      <>
-                        <span className="mx-2" aria-hidden="true">
-                          ·
-                        </span>
-                        <span className="font-mono tabular-nums">{entry.score}% meaning</span>
-                      </>
+                      <span className="font-mono tabular-nums"> · {entry.score}%</span>
                     )}
                   </p>
-                  <h2 className="font-display text-xl font-semibold text-[#0F172A]">{entry.title}</h2>
+                  <h2 className="mt-0.5 text-base font-medium text-[#1F1F1F]">{entry.title}</h2>
                 </div>
-
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1">
                   <button
                     type="button"
-                    onClick={() => handleCopy(entry)}
-                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
+                    onClick={() => void handleCopy(entry)}
+                    className="inline-flex h-8 items-center gap-1 rounded-full px-3 text-xs font-medium text-[#444746] hover:bg-[#F0F4F9] whitespace-nowrap shrink-0"
                   >
                     {copiedId === entry.id ? (
                       <>
@@ -180,45 +164,34 @@ export function NotebookView({
                     <button
                       type="button"
                       onClick={() => speakText(entry.polishedText)}
-                      aria-label="Read saved prompt aloud"
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC]"
+                      aria-label="Read saved note aloud"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#444746] hover:bg-[#F0F4F9]"
                     >
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
+                      <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </button>
                   )}
                   <button
                     type="button"
                     onClick={() => onDeleteEntry(entry.id)}
                     aria-label="Remove note"
-                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-[#E2E8F0] bg-white text-[#64748B] hover:border-[#FECACA] hover:bg-[#FEF2F2] hover:text-[#B91C1C]"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-full text-[#5F6368] hover:bg-[#FCE8E6] hover:text-[#B3261E]"
                   >
-                    <Trash2 className="h-4 w-4" aria-hidden="true" />
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </button>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-                <div>
-                  <p className="text-xs font-medium text-[#64748B]">Original</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm text-[#475569]">{entry.originalText}</p>
-                </div>
-                <div className="rounded-xl bg-[#F8FAFC] p-4">
-                  <p className="text-xs font-medium text-[#0B5CAB]">Clear version</p>
-                  <p className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-[#0F172A]">
-                    {entry.polishedText}
-                  </p>
-                </div>
+              <div className="rounded-2xl bg-[#F0F4F9] p-4 text-sm leading-relaxed text-[#1F1F1F]">
+                <p className="whitespace-pre-wrap">{entry.polishedText}</p>
               </div>
-
               {entry.tip && (
-                <p className="text-sm text-[#475569]">
-                  <span className="font-medium text-[#0F172A]">Tip to remember: </span>
-                  {entry.tip}
+                <p className="text-xs text-[#5F6368]">
+                  <strong className="text-[#1F1F1F]">Tip:</strong> {entry.tip}
                 </p>
               )}
             </article>
           ))}
-        </section>
+        </div>
       )}
     </div>
   );

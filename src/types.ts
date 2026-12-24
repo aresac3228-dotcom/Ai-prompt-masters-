@@ -2,6 +2,27 @@ export type AppTab = 'translator' | 'checker' | 'tutorials' | 'notebook';
 
 export type MeaningStatus = 'needs_work' | 'acceptable' | 'strong';
 
+export interface UsageInfo {
+  used: number;
+  remaining: number;
+  limit: number;
+  resetDay: string;
+  serverTime24h?: string;
+  resetsAtUtc?: string;
+  nextResetIso?: string;
+}
+
+export interface AuthStatusResponse {
+  configured: boolean;
+  usingEnvPasscode: boolean;
+  authenticated: boolean;
+  userName: string;
+  usage: UsageInfo;
+  paused?: boolean;
+  pauseReason?: 'users' | 'daily_cap' | 'manual' | null;
+  pauseMessage?: string;
+}
+
 export interface PossibleMeaning {
   id: string;
   title: string;

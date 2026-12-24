@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
-  ArrowRight,
+  ArrowUp,
+  ArrowUpRight,
   BookmarkCheck,
   BookmarkPlus,
   Check,
+  Code2,
   Copy,
   Loader2,
   Mic,
@@ -12,11 +13,9 @@ import {
   RotateCcw,
   Volume2,
   VolumeX,
-  Code2,
-  BookOpen,
 } from 'lucide-react';
 import { TRANSLATOR_STARTERS } from '../data/tutorials';
-import { ClarifyResponse, CraftPromptResponse, NotebookEntry } from '../types';
+import { ClarifyResponse, CraftPromptResponse, NotebookEntry, UsageInfo } from '../types';
 import {
   isReadAloudSupported,
   isVoiceInputSupported,
@@ -25,24 +24,34 @@ import {
   stopSpeaking,
 } from '../lib/speech';
 import { MeaningMeter } from './MeaningMeter';
+import { BrandMark } from './BrandMark';
 
 interface TranslatorViewProps {
+  authToken: string;
+  userName: string;
   resetSignal: number;
   onSaveEntry: (entry: Omit<NotebookEntry, 'id' | 'createdAt'>) => void;
   onRecordScore: (score: number) => void;
   onJumpToCodeCheck: (intendedMeaning: string, draftCode: string) => void;
+  onUsageUpdate: (usage: UsageInfo) => void;
+  onAuthExpired: () => void;
+  onOpenTerms: () => void;
 }
 
-const HERO_IMAGE = '/src/assets/images/hero_calm_learning_1798096001878.jpg';
-
 export function TranslatorView({
+  authToken,
+  userName,
   resetSignal,
   onSaveEntry,
   onRecordScore,
   onJumpToCodeCheck,
+  onUsageUpdate,
+  onAuthExpired,
+  onOpenTerms,
 }: TranslatorViewProps) {
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [casualInput, setCasualInput] = useState('');
+  const [submittedText, setSubmittedText] = useState('');
   const [clarifyData, setClarifyData] = useState<ClarifyResponse | null>(null);
   const [selectedMeaningId, setSelectedMeaningId] = useState<string>('');
   const [customMeaning, setCustomMeaning] = useState('');
@@ -61,11 +70,19 @@ export function TranslatorView({
   const [saved, setSaved] = useState(false);
   const [listening, setListening] = useState(false);
   const [speaking, setSpeaking] = useState(false);
-  const [imageFailed, setImageFailed] = useState(false);
 
   const stopVoiceRef = useRef<(() => void) | null>(null);
+  const threadEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const voiceSupported = isVoiceInputSupported();
   const readAloudSupported = isReadAloudSupported();
+
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [casualInput, step]);
 
   useEffect(() => {
     if (resetSignal > 0) {
@@ -77,6 +94,12 @@ export function TranslatorView({
     };
   }, [resetSignal]);
 
+  useEffect(() => {
+    if (step > 1 || aiPreview) {
+      threadEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [step, aiPreview, loadingClarify, loadingCraft]);
+
   function handleStartOver() {
     stopVoiceRef.current?.();
     stopSpeaking();
@@ -84,6 +107,7 @@ export function TranslatorView({
     setListening(false);
     setStep(1);
     setCasualInput('');
+    setSubmittedText('');
     setClarifyData(null);
     setSelectedMeaningId('');
     setCustomMeaning('');
@@ -124,23 +148,36 @@ export function TranslatorView({
     speakText(text, () => setSpeaking(false));
   }
 
-  async function handleClarifySubmit(e?: React.FormEvent) {
-    e?.preventDefault();
-    const trimmed = casualInput.trim();
+  async function submitText(rawText: string) {
+    const trimmed = rawText.trim();
     if (!trimmed) {
-      setError('Type a few words about what you need help with first — spelling does not need to be perfect.');
+      setError('Type or speak a few words about what you need help with first.');
       return;
     }
 
     setError(null);
     setLoadingClarify(true);
+    setSubmittedText(trimmed);
+    setCraftedData(null);
+    setAiPreview(null);
+    setSaved(false);
+    setCopied(false);
+
     try {
       const response = await fetch('/api/clarify', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ casualInput: trimmed }),
       });
       const data = await response.json();
+      if (data.usage) onUsageUpdate(data.usage);
+      if (response.status === 401) {
+        onAuthExpired();
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Could not understand your request right now.');
       }
@@ -149,11 +186,26 @@ export function TranslatorView({
       setSelectedMeaningId(clarify.possibleMeanings?.[0]?.id ?? 'custom');
       setSelectedOption('');
       setCustomMeaning('');
+      setCasualInput('');
       setStep(2);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.');
     } finally {
       setLoadingClarify(false);
+    }
+  }
+
+  function handleClarifySubmit(e?: React.FormEvent) {
+    e?.preventDefault();
+    void submitText(casualInput);
+  }
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!loadingClarify && casualInput.trim()) {
+        void submitText(casualInput);
+      }
     }
   }
 
@@ -179,15 +231,23 @@ export function TranslatorView({
     try {
       const response = await fetch('/api/craft-prompt', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({
-          casualInput: casualInput.trim(),
+          casualInput: submittedText,
           chosenMeaning,
           clarifyingAnswer: selectedOption,
           userDraft: showPracticeBox ? userDraft.trim() : '',
         }),
       });
       const data = await response.json();
+      if (data.usage) onUsageUpdate(data.usage);
+      if (response.status === 401) {
+        onAuthExpired();
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Could not build your prompt right now.');
       }
@@ -211,10 +271,18 @@ export function TranslatorView({
     try {
       const response = await fetch('/api/preview-ai-reply', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ prompt: craftedData.craftedPrompt }),
       });
       const data = await response.json();
+      if (data.usage) onUsageUpdate(data.usage);
+      if (response.status === 401) {
+        onAuthExpired();
+        return;
+      }
       if (!response.ok) {
         throw new Error(data.error || 'Could not generate a sample reply.');
       }
@@ -242,7 +310,7 @@ export function TranslatorView({
     onSaveEntry({
       kind: 'prompt',
       title: clarifyData?.category ? `${clarifyData.category} prompt` : 'Everyday prompt',
-      originalText: casualInput.trim(),
+      originalText: submittedText,
       polishedText: craftedData.craftedPrompt,
       tip: craftedData.oneTipToRemember,
       score: craftedData.hasPracticeFeedback ? craftedData.practiceScore : undefined,
@@ -250,184 +318,110 @@ export function TranslatorView({
     setSaved(true);
   }
 
-  return (
-    <div className="space-y-8">
-      {/* Editorial calm hero split shown on Step 1 */}
-      {step === 1 && (
-        <section className="grid grid-cols-1 items-stretch gap-8 lg:grid-cols-12">
-          <div className="flex flex-col justify-center space-y-5 lg:col-span-7">
-            <p className="text-sm font-medium text-[#0B5CAB]">Patient, step-by-step AI guide</p>
-            <h1 className="font-display text-4xl font-semibold leading-[1.12] tracking-tight text-[#0F172A] sm:text-5xl">
-              Say it your way. Learn how to ask clearly.
-            </h1>
-            <p className="max-w-xl text-base leading-relaxed text-[#475569] sm:text-lg">
-              Not sure what to type into an AI? Write or speak in everyday words. First we check{' '}
-              <span className="font-medium text-[#0F172A]">“Did you mean...?”</span>, then we turn it
-              into a clear prompt and gently show you why it works.
-            </p>
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1 text-sm text-[#64748B]">
-              <span>No technical terms</span>
-              <span aria-hidden="true">·</span>
-              <span>Practice at your own pace</span>
-              <span aria-hidden="true">·</span>
-              <span>Copy to any AI</span>
-            </div>
-          </div>
+  const greetingName = userName && userName !== 'Learner' ? userName : '';
 
-          <div className="lg:col-span-5">
-            {!imageFailed ? (
-              <div className="h-full min-h-[220px] overflow-hidden rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF]">
-                <img
-                  src={HERO_IMAGE}
-                  alt="A sunlit wooden study table with an open linen notebook, pen, ceramic mug of tea, and laptop representing calm learning."
-                  referrerPolicy="no-referrer"
-                  onError={() => setImageFailed(true)}
-                  className="h-full w-full object-cover"
-                />
-              </div>
-            ) : (
-              <div className="flex h-full min-h-[220px] flex-col items-center justify-center rounded-2xl border border-[#E2E8F0] bg-[#EFF6FF] p-8 text-center">
-                <BookOpen className="mb-3 h-8 w-8 text-[#0B5CAB]" aria-hidden="true" />
-                <p className="font-display text-lg font-medium text-[#0F172A]">A calm place to learn</p>
-                <p className="mt-1 text-sm text-[#475569]">One clear step at a time.</p>
-              </div>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Calm step progress text strip */}
-      <nav aria-label="Progress steps" className="border-b border-[#E2E8F0] pb-4">
-        <ol className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-          {[
-            { num: 1 as const, label: '1. Share your words' },
-            { num: 2 as const, label: '2. Confirm what you meant' },
-            { num: 3 as const, label: '3. Learn your clear prompt' },
-          ].map((item, idx) => {
-            const active = step === item.num;
-            const done = step > item.num;
-            return (
-              <li key={item.num} className="flex items-center gap-4">
-                {idx > 0 && (
-                  <span className="text-[#CBD5E1]" aria-hidden="true">
-                    /
-                  </span>
-                )}
-                <button
-                  type="button"
-                  disabled={item.num > step && !(item.num === 2 && clarifyData) && !(item.num === 3 && craftedData)}
-                  onClick={() => {
-                    if (item.num === 1) setStep(1);
-                    if (item.num === 2 && clarifyData) setStep(2);
-                    if (item.num === 3 && craftedData) setStep(3);
-                  }}
-                  className={`whitespace-nowrap shrink-0 transition-colors ${
-                    active
-                      ? 'font-semibold text-[#0B5CAB]'
-                      : done
-                        ? 'text-[#0F172A] hover:text-[#0B5CAB]'
-                        : 'cursor-default text-[#94A3B8]'
-                  }`}
-                >
-                  {done && <Check className="mr-1 inline h-4 w-4 text-[#047857]" aria-hidden="true" />}
-                  {item.label}
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
-
-      {error && (
-        <div
-          role="alert"
-          className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-5 py-4 text-sm text-[#991B1B]"
-        >
-          {error}
+  const composer = (
+    <form
+      onSubmit={handleClarifySubmit}
+      className="rounded-[24px] border border-[#DCE1E8] bg-[#FFFFFF] px-4 py-3 shadow-[0_2px_12px_rgba(16,24,40,0.05)] transition-[border-color,box-shadow] duration-150 focus-within:border-[#0B57D0]/60 focus-within:shadow-[0_4px_20px_rgba(11,87,208,0.10)] sm:px-5 sm:py-3.5"
+    >
+      <label htmlFor="casual-prompt-input" className="sr-only">
+        Ask PlainAsk in your own everyday words
+      </label>
+      <textarea
+        ref={textareaRef}
+        id="casual-prompt-input"
+        rows={step === 1 ? 2 : 1}
+        value={casualInput}
+        onChange={(e) => setCasualInput(e.target.value)}
+        onKeyDown={handleKeyDown}
+        placeholder={
+          step === 1
+            ? 'Say it in your own words — spelling does not matter...'
+            : 'Ask a new question in everyday words...'
+        }
+        className="max-h-[160px] w-full resize-none overflow-y-auto bg-transparent text-[15px] leading-relaxed text-[#1F1F1F] placeholder:text-[#5F6368] focus:outline-none"
+      />
+      <div className="mt-1 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          {voiceSupported && (
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              title={listening ? 'Stop voice typing' : 'Speak instead'}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors ${
+                listening
+                  ? 'bg-[#FCE8E6] text-[#B3261E]'
+                  : 'text-[#444746] hover:bg-[#E4E9F1]'
+              }`}
+            >
+              {listening ? (
+                <>
+                  <MicOff className="h-4 w-4" aria-hidden="true" />
+                  <span>Stop</span>
+                </>
+              ) : (
+                <>
+                  <Mic className="h-4 w-4" aria-hidden="true" />
+                  <span className="hidden sm:inline">Speak</span>
+                </>
+              )}
+            </button>
+          )}
+          <span className="hidden text-xs text-[#747775] sm:inline">
+            {listening ? 'Listening...' : 'Enter to send · Shift+Enter for new line'}
+          </span>
         </div>
-      )}
 
-      {/* STEP 1: Share casual words */}
-      {step === 1 && (
-        <section className="rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-          <form onSubmit={handleClarifySubmit} className="space-y-6">
-            <div>
-              <label
-                htmlFor="casual-prompt-input"
-                className="font-display text-2xl font-semibold text-[#0F172A]"
-              >
-                What would you like help with today?
-              </label>
-              <p className="mt-2 text-base text-[#475569]">
-                Write it just like you would text a friend. Messy grammar or short notes are completely fine.
-              </p>
+        <button
+          type="submit"
+          disabled={loadingClarify || !casualInput.trim()}
+          aria-label="Send message"
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0B57D0] text-white transition-colors hover:bg-[#0842A0] disabled:bg-[#DADCE0] disabled:text-[#747775]"
+        >
+          {loadingClarify ? (
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ArrowUp className="h-4 w-4" aria-hidden="true" />
+          )}
+        </button>
+      </div>
+    </form>
+  );
+
+  // Google / ChatGPT centered empty home state
+  if (step === 1 && !loadingClarify) {
+    return (
+      <div className="flex min-h-[calc(100vh-5rem)] flex-col items-center justify-center px-4 py-10">
+        <div className="animate-fade-up w-full max-w-[720px] space-y-8">
+          <div className="space-y-3 text-center">
+            <div className="flex justify-center">
+              <BrandMark size="lg" />
             </div>
+            <h1 className="text-[2rem] font-semibold leading-tight tracking-[-0.025em] text-[#1F1F1F] sm:text-[2.35rem]">
+              {greetingName ? `Hello, ${greetingName}` : 'What can I help you ask?'}
+            </h1>
+            <p className="mx-auto max-w-lg text-[15px] leading-relaxed text-[#5F6368]">
+              Write in plain everyday words. I will ask “Did you mean…?” first, then build and
+              explain your clear prompt.
+            </p>
+          </div>
 
-            <div className="relative">
-              <textarea
-                id="casual-prompt-input"
-                rows={4}
-                value={casualInput}
-                onChange={(e) => setCasualInput(e.target.value)}
-                placeholder="For example: tell my boss i sick today cant come work sorry maybe tomorrow"
-                className="w-full resize-y rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 text-base leading-relaxed text-[#0F172A] placeholder:text-[#94A3B8] transition-colors focus:border-[#0B5CAB] focus:bg-[#FFFFFF] focus:outline-none"
-              />
+          {error && (
+            <div
+              role="alert"
+              className="rounded-2xl bg-[#FCE8E6] px-4 py-3 text-center text-sm text-[#B3261E]"
+            >
+              {error}
             </div>
+          )}
 
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div className="flex flex-wrap items-center gap-3">
-                {voiceSupported && (
-                  <button
-                    type="button"
-                    onClick={handleToggleVoice}
-                    className={`inline-flex min-h-[44px] items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      listening
-                        ? 'border-[#B91C1C] bg-[#FEF2F2] text-[#991B1B]'
-                        : 'border-[#CBD5E1] bg-[#FFFFFF] text-[#334155] hover:bg-[#F8FAFC]'
-                    }`}
-                  >
-                    {listening ? (
-                      <>
-                        <MicOff className="h-4 w-4" aria-hidden="true" />
-                        Stop listening
-                      </>
-                    ) : (
-                      <>
-                        <Mic className="h-4 w-4" aria-hidden="true" />
-                        Speak instead
-                      </>
-                    )}
-                  </button>
-                )}
-                <span className="text-xs text-[#64748B]">
-                  {listening ? 'Listening — speak calmly and clearly.' : 'Spelling and grammar do not matter here.'}
-                </span>
-              </div>
+          {composer}
 
-              <button
-                type="submit"
-                disabled={loadingClarify}
-                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0B5CAB] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#094A8C] disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {loadingClarify ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    Reading your words...
-                  </>
-                ) : (
-                  <>
-                    Check what I meant
-                    <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
-
-          {/* Gentle starter examples */}
-          <div className="mt-8 border-t border-[#E2E8F0] pt-6">
-            <p className="text-sm font-medium text-[#475569]">Or try a simple example:</p>
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {/* Balanced 2x2 starter cards */}
+          <div className="space-y-2.5">
+            <p className="px-1 text-xs font-medium text-[#5F6368]">Try a beginner example</p>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {TRANSLATOR_STARTERS.map((starter) => (
                 <button
                   key={starter.label}
@@ -436,382 +430,433 @@ export function TranslatorView({
                     setCasualInput(starter.text);
                     setError(null);
                   }}
-                  className="group rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-4 text-left transition-colors hover:border-[#0B5CAB]/50 hover:bg-[#EFF6FF]/60"
+                  className="group flex flex-col items-start justify-between rounded-2xl border border-[#E6EAF0] bg-[#FFFFFF] p-4 text-left transition-[background-color,border-color,transform] duration-150 hover:-translate-y-0.5 hover:border-[#CFD7E3] hover:bg-[#F7F9FC]"
                 >
-                  <p className="text-sm font-semibold text-[#0F172A] group-hover:text-[#0B5CAB]">
-                    {starter.label}
-                  </p>
-                  <p className="mt-1 truncate text-xs text-[#64748B]">“{starter.text}”</p>
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <span className="text-sm font-medium text-[#1F1F1F]">{starter.label}</span>
+                    <ArrowUpRight
+                      className="h-3.5 w-3.5 shrink-0 text-[#9AA0A6] transition-colors group-hover:text-[#0B57D0]"
+                      aria-hidden="true"
+                    />
+                  </div>
+                  <span className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#5F6368]">
+                    “{starter.text}”
+                  </span>
                 </button>
               ))}
             </div>
           </div>
-        </section>
-      )}
 
-      {/* STEP 2: Did you mean...? */}
-      {step === 2 && clarifyData && (
-        <section className="space-y-6 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8F0] pb-6">
-            <div className="space-y-2">
-              <p className="text-xs font-medium text-[#64748B]">
-                {clarifyData.category} · Checking understanding
-              </p>
-              <h2 className="font-display text-3xl font-semibold text-[#0F172A]">
-                Just to be sure — did you mean one of these?
-              </h2>
-              <p className="max-w-2xl text-base text-[#475569]">{clarifyData.understoodSummary}</p>
+          <p className="pt-1 text-center text-xs text-[#747775]">
+            PlainAsk is developing and uses AI — AI can make mistakes. Do not enter passwords or
+            private IDs.{' '}
+            <button type="button" onClick={onOpenTerms} className="underline hover:text-[#1F1F1F]">
+              Legal & AI Notice
+            </button>
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Active ChatGPT / Gemini conversation thread
+  return (
+    <div className="flex min-h-[calc(100vh-3.5rem)] flex-col">
+      <div className="mx-auto w-full max-w-[740px] flex-1 space-y-7 px-4 py-8">
+        {/* Quiet unboxed step indicator */}
+        <div className="flex items-center justify-center gap-2 text-xs text-[#747775]">
+          <span className="font-medium text-[#1F1F1F]">1. Your words</span>
+          <span aria-hidden="true">·</span>
+          <span className={step >= 2 ? 'font-medium text-[#0B57D0]' : ''}>2. Confirm meaning</span>
+          <span aria-hidden="true">·</span>
+          <span className={step === 3 ? 'font-medium text-[#0B57D0]' : ''}>3. Clear prompt</span>
+        </div>
+
+        {/* User's casual message bubble on right */}
+        {submittedText && (
+          <div className="animate-fade-up flex justify-end">
+            <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-[#F0F4F9] px-5 py-3 text-[15px] leading-relaxed text-[#1F1F1F]">
+              {submittedText}
             </div>
-
-            <button
-              type="button"
-              onClick={() => setStep(1)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
-            >
-              <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-              Edit my words
-            </button>
           </div>
+        )}
 
-          {/* Meaning options */}
-          <div className="space-y-3" role="radiogroup" aria-label="Choose what you meant">
-            {clarifyData.possibleMeanings.map((option) => {
-              const selected = selectedMeaningId === option.id;
-              return (
-                <button
-                  key={option.id}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setSelectedMeaningId(option.id)}
-                  className={`flex w-full items-start gap-4 rounded-xl border p-4 text-left transition-colors sm:p-5 ${
-                    selected
-                      ? 'border-[#0B5CAB] bg-[#EFF6FF]'
-                      : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#94A3B8]'
-                  }`}
-                >
-                  <span
-                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                      selected ? 'border-[#0B5CAB] bg-[#0B5CAB] text-white' : 'border-[#94A3B8] bg-white'
-                    }`}
-                    aria-hidden="true"
-                  >
-                    {selected && <Check className="h-3 w-3" />}
-                  </span>
-                  <span>
-                    <span className="block text-base font-semibold text-[#0F172A]">{option.title}</span>
-                    <span className="mt-1 block text-sm text-[#475569]">{option.description}</span>
-                  </span>
-                </button>
-              );
-            })}
-
-            {/* Custom clarification option */}
-            <button
-              type="button"
-              role="radio"
-              aria-checked={selectedMeaningId === 'custom'}
-              onClick={() => setSelectedMeaningId('custom')}
-              className={`flex w-full items-start gap-4 rounded-xl border p-4 text-left transition-colors sm:p-5 ${
-                selectedMeaningId === 'custom'
-                  ? 'border-[#0B5CAB] bg-[#EFF6FF]'
-                  : 'border-[#E2E8F0] bg-[#F8FAFC] hover:border-[#94A3B8]'
-              }`}
-            >
-              <span
-                className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border ${
-                  selectedMeaningId === 'custom'
-                    ? 'border-[#0B5CAB] bg-[#0B5CAB] text-white'
-                    : 'border-[#94A3B8] bg-white'
-                }`}
-                aria-hidden="true"
-              >
-                {selectedMeaningId === 'custom' && <Check className="h-3 w-3" />}
-              </span>
-              <span className="w-full">
-                <span className="block text-base font-semibold text-[#0F172A]">
-                  Not quite — let me explain in my own words
-                </span>
-                {selectedMeaningId === 'custom' && (
-                  <textarea
-                    rows={2}
-                    value={customMeaning}
-                    onChange={(e) => setCustomMeaning(e.target.value)}
-                    onClick={(e) => e.stopPropagation()}
-                    placeholder="Tell me briefly what you really wanted..."
-                    className="mt-3 w-full rounded-lg border border-[#CBD5E1] bg-white p-3 text-sm text-[#0F172A] focus:border-[#0B5CAB] focus:outline-none"
-                  />
-                )}
-              </span>
-            </button>
+        {/* Loading state for Step 1 -> 2 */}
+        {loadingClarify && (
+          <div className="animate-fade-up flex items-start gap-3.5">
+            <BrandMark size="md" />
+            <div className="flex items-center gap-2 pt-1.5 text-sm text-[#5F6368]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#0B57D0]" aria-hidden="true" />
+              <span>Reading what you meant...</span>
+            </div>
           </div>
+        )}
 
-          {/* One gentle clarifying question */}
-          {clarifyData.clarifyingOptions.length > 0 && (
-            <div className="border-t border-[#E2E8F0] pt-6">
-              <p className="text-base font-semibold text-[#0F172A]">{clarifyData.clarifyingQuestion}</p>
-              <p className="mt-1 text-sm text-[#64748B]">Optional — tap one choice to make the prompt fit you better.</p>
-              <div className="mt-3 flex flex-wrap gap-2.5">
-                {clarifyData.clarifyingOptions.map((choice) => {
-                  const active = selectedOption === choice;
-                  return (
+        {/* Assistant Step 2: Did you mean...? */}
+        {clarifyData && !loadingClarify && (
+          <div className="animate-fade-up flex items-start gap-3.5">
+            <BrandMark size="md" />
+            <div className="min-w-0 flex-1 space-y-5">
+              <div className="space-y-1">
+                <p className="text-[15px] font-semibold text-[#1F1F1F]">
+                  Just to be sure — did you mean one of these?
+                </p>
+                <p className="text-sm leading-relaxed text-[#5F6368]">
+                  {clarifyData.understoodSummary}
+                </p>
+              </div>
+
+              {step === 2 ? (
+                <div className="space-y-5">
+                  <div className="space-y-2" role="radiogroup" aria-label="Choose what you meant">
+                    {clarifyData.possibleMeanings.map((option) => {
+                      const selected = selectedMeaningId === option.id;
+                      return (
+                        <button
+                          key={option.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          onClick={() => setSelectedMeaningId(option.id)}
+                          className={`flex w-full items-start gap-3 rounded-2xl border p-4 text-left transition-colors ${
+                            selected
+                              ? 'border-[#0B57D0] bg-[#E8F0FE]/60'
+                              : 'border-[#E8EAED] bg-[#FFFFFF] hover:bg-[#F8F9FA]'
+                          }`}
+                        >
+                          <span
+                            className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                              selected
+                                ? 'border-[#0B57D0] bg-[#0B57D0] text-white'
+                                : 'border-[#9AA0A6] bg-white'
+                            }`}
+                            aria-hidden="true"
+                          >
+                            {selected && <Check className="h-2.5 w-2.5" />}
+                          </span>
+                          <span>
+                            <span className="block text-sm font-medium text-[#1F1F1F]">
+                              {option.title}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-[#5F6368]">
+                              {option.description}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+
                     <button
-                      key={choice}
                       type="button"
-                      onClick={() => setSelectedOption(active ? '' : choice)}
-                      className={`min-h-[40px] rounded-lg border px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'border-[#0B5CAB] bg-[#0B5CAB] text-white'
-                          : 'border-[#CBD5E1] bg-white text-[#334155] hover:bg-[#F8FAFC]'
+                      role="radio"
+                      aria-checked={selectedMeaningId === 'custom'}
+                      onClick={() => setSelectedMeaningId('custom')}
+                      className={`flex w-full items-start gap-3 rounded-2xl border p-4 text-left transition-colors ${
+                        selectedMeaningId === 'custom'
+                          ? 'border-[#0B57D0] bg-[#E8F0FE]/60'
+                          : 'border-[#E8EAED] bg-[#FFFFFF] hover:bg-[#F8F9FA]'
                       }`}
                     >
-                      {choice}
+                      <span
+                        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${
+                          selectedMeaningId === 'custom'
+                            ? 'border-[#0B57D0] bg-[#0B57D0] text-white'
+                            : 'border-[#9AA0A6] bg-white'
+                        }`}
+                        aria-hidden="true"
+                      >
+                        {selectedMeaningId === 'custom' && <Check className="h-2.5 w-2.5" />}
+                      </span>
+                      <span className="w-full">
+                        <span className="block text-sm font-medium text-[#1F1F1F]">
+                          Something else — let me explain briefly
+                        </span>
+                        {selectedMeaningId === 'custom' && (
+                          <textarea
+                            rows={2}
+                            value={customMeaning}
+                            onChange={(e) => setCustomMeaning(e.target.value)}
+                            onClick={(e) => e.stopPropagation()}
+                            placeholder="Write what you meant in simple words..."
+                            className="mt-2.5 w-full rounded-xl border border-[#DADCE0] bg-white p-3 text-sm text-[#1F1F1F] focus:border-[#0B57D0] focus:outline-none"
+                          />
+                        )}
+                      </span>
                     </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* Optional practice box for hands-on learning */}
-          <div className="border-t border-[#E2E8F0] pt-6">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <p className="text-base font-semibold text-[#0F172A]">
-                  Want to try writing the prompt yourself first?
-                </p>
-                <p className="mt-0.5 text-sm text-[#64748B]">
-                  Optional practice. Even 60%–70% clear is okay — we will gently polish it with you.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowPracticeBox((prev) => !prev)}
-                className="min-h-[40px] rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
-              >
-                {showPracticeBox ? 'Skip practice' : 'Try it myself'}
-              </button>
-            </div>
-
-            {showPracticeBox && (
-              <div className="mt-4">
-                <label htmlFor="practice-draft" className="sr-only">
-                  Your practice prompt attempt
-                </label>
-                <textarea
-                  id="practice-draft"
-                  rows={3}
-                  value={userDraft}
-                  onChange={(e) => setUserDraft(e.target.value)}
-                  placeholder="Write your own best attempt at asking clearly..."
-                  className="w-full rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-4 text-sm text-[#0F172A] focus:border-[#0B5CAB] focus:bg-white focus:outline-none"
-                />
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-4 border-t border-[#E2E8F0] pt-6">
-            {clarifyData.looksLikeCode ? (
-              <button
-                type="button"
-                onClick={() => onJumpToCodeCheck(clarifyData.understoodSummary, casualInput)}
-                className="inline-flex min-h-[44px] items-center gap-2 text-sm font-medium text-[#0B5CAB] hover:underline whitespace-nowrap shrink-0"
-              >
-                <Code2 className="h-4 w-4" aria-hidden="true" />
-                Open in Code Check instead
-              </button>
-            ) : (
-              <span className="text-sm text-[#64748B]">Step 2 of 3</span>
-            )}
-
-            <button
-              type="button"
-              disabled={loadingCraft}
-              onClick={handleCraftSubmit}
-              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg bg-[#0B5CAB] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#094A8C] disabled:opacity-60 whitespace-nowrap shrink-0"
-            >
-              {loadingCraft ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                  Writing your clear prompt...
-                </>
-              ) : (
-                <>
-                  {showPracticeBox && userDraft.trim() ? 'Check my attempt & show guide' : 'Show my clear prompt'}
-                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          </div>
-        </section>
-      )}
-
-      {/* STEP 3: Clear prompt + Lesson Breakdown */}
-      {step === 3 && craftedData && (
-        <div className="space-y-6">
-          {/* Practice feedback meter if the user tried writing it themselves */}
-          {craftedData.hasPracticeFeedback && userDraft.trim() && (
-            <section className="space-y-3 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-              <h2 className="font-display text-2xl font-semibold text-[#0F172A]">
-                How your practice attempt did
-              </h2>
-              <MeaningMeter
-                score={craftedData.practiceScore}
-                status={craftedData.practiceStatus}
-                label={craftedData.practiceVerdict}
-              />
-              <p className="text-base leading-relaxed text-[#334155]">{craftedData.practiceSummary}</p>
-            </section>
-          )}
-
-          {/* Primary polished prompt result */}
-          <section className="space-y-6 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium text-[#0B5CAB]">Ready to copy into any AI</p>
-                <h2 className="mt-1 font-display text-3xl font-semibold text-[#0F172A]">
-                  Your clear prompt
-                </h2>
-                <p className="mt-2 max-w-2xl text-base text-[#475569]">{craftedData.simpleExplanation}</p>
-              </div>
-              <button
-                type="button"
-                onClick={handleStartOver}
-                className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-[#475569] hover:text-[#0F172A] whitespace-nowrap shrink-0"
-              >
-                <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                Try another
-              </button>
-            </div>
-
-            <div className="rounded-xl bg-[#F1F5F9] p-5 sm:p-6">
-              <p className="whitespace-pre-wrap text-lg leading-relaxed text-[#0F172A]">
-                {craftedData.craftedPrompt}
-              </p>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-3">
-              <button
-                type="button"
-                onClick={handleCopyPrompt}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#0B5CAB] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#094A8C] whitespace-nowrap shrink-0"
-              >
-                {copied ? (
-                  <>
-                    <Check className="h-4 w-4" aria-hidden="true" />
-                    Copied
-                  </>
-                ) : (
-                  <>
-                    <Copy className="h-4 w-4" aria-hidden="true" />
-                    Copy prompt
-                  </>
-                )}
-              </button>
-
-              {readAloudSupported && (
-                <button
-                  type="button"
-                  onClick={() => handleReadAloud(craftedData.craftedPrompt)}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] whitespace-nowrap shrink-0"
-                >
-                  {speaking ? (
-                    <>
-                      <VolumeX className="h-4 w-4" aria-hidden="true" />
-                      Stop reading
-                    </>
-                  ) : (
-                    <>
-                      <Volume2 className="h-4 w-4" aria-hidden="true" />
-                      Read aloud
-                    </>
-                  )}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleSaveToNotebook}
-                disabled={saved}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#334155] hover:bg-[#F8FAFC] disabled:text-[#047857] whitespace-nowrap shrink-0"
-              >
-                {saved ? (
-                  <>
-                    <BookmarkCheck className="h-4 w-4" aria-hidden="true" />
-                    Saved to Notebook
-                  </>
-                ) : (
-                  <>
-                    <BookmarkPlus className="h-4 w-4" aria-hidden="true" />
-                    Save to Notebook
-                  </>
-                )}
-              </button>
-
-              <button
-                type="button"
-                onClick={handlePreviewAiReply}
-                disabled={loadingPreview}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#0B5CAB] hover:bg-[#EFF6FF] disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                {loadingPreview ? (
-                  <>
-                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                    Previewing reply...
-                  </>
-                ) : (
-                  'See what AI replies'
-                )}
-              </button>
-            </div>
-
-            {aiPreview && (
-              <div className="border-t border-[#E2E8F0] pt-6">
-                <p className="text-sm font-semibold text-[#0F172A]">Example AI reply to your new prompt</p>
-                <p className="mt-3 whitespace-pre-wrap text-base leading-relaxed text-[#334155]">
-                  {aiPreview}
-                </p>
-              </div>
-            )}
-          </section>
-
-          {/* How we improved it: side-by-side learning breakdown */}
-          <section className="space-y-6 rounded-2xl border border-[#E2E8F0] bg-[#FFFFFF] p-6 sm:p-8">
-            <div>
-              <h3 className="font-display text-2xl font-semibold text-[#0F172A]">
-                How your words became a clear prompt
-              </h3>
-              <p className="mt-1 text-base text-[#475569]">
-                Read these quick notes to see the pattern you can reuse anytime.
-              </p>
-            </div>
-
-            <div className="divide-y divide-[#E2E8F0]">
-              {craftedData.parts.map((part, idx) => (
-                <div key={`${part.label}-${idx}`} className="grid grid-cols-1 gap-4 py-5 md:grid-cols-12">
-                  <div className="md:col-span-3">
-                    <p className="text-sm font-semibold text-[#0F172A]">
-                      {String(idx + 1).padStart(2, '0')}. {part.label}
-                    </p>
                   </div>
-                  <div className="space-y-2 md:col-span-9">
-                    <p className="text-sm text-[#64748B]">
-                      From your words: <span className="text-[#334155]">“{part.fromYourWords}”</span>
-                    </p>
-                    <p className="text-base font-medium text-[#0B5CAB]">“{part.improvedPart}”</p>
-                    <p className="text-sm text-[#475569]">{part.whyItHelps}</p>
+
+                  {clarifyData.clarifyingOptions.length > 0 && (
+                    <div className="space-y-2.5">
+                      <p className="text-sm font-medium text-[#1F1F1F]">
+                        {clarifyData.clarifyingQuestion}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {clarifyData.clarifyingOptions.map((choice) => {
+                          const active = selectedOption === choice;
+                          return (
+                            <button
+                              key={choice}
+                              type="button"
+                              onClick={() => setSelectedOption(active ? '' : choice)}
+                              className={`rounded-full border px-4 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                active
+                                  ? 'border-[#0B57D0] bg-[#0B57D0] text-white'
+                                  : 'border-[#DADCE0] bg-white text-[#444746] hover:bg-[#F0F4F9]'
+                              }`}
+                            >
+                              {choice}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Optional practice toggle */}
+                  <div className="space-y-2.5 rounded-2xl bg-[#F8F9FA] p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs text-[#444746]">
+                        Optional: try writing the prompt yourself first (60%–70%+ is okay).
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowPracticeBox((prev) => !prev)}
+                        className="text-xs font-medium text-[#0B57D0] hover:underline whitespace-nowrap shrink-0"
+                      >
+                        {showPracticeBox ? 'Skip practice' : 'Try it myself'}
+                      </button>
+                    </div>
+                    {showPracticeBox && (
+                      <textarea
+                        rows={3}
+                        value={userDraft}
+                        onChange={(e) => setUserDraft(e.target.value)}
+                        placeholder="Write your own best attempt here..."
+                        className="w-full rounded-xl border border-[#DADCE0] bg-white p-3 text-sm text-[#1F1F1F] focus:border-[#0B57D0] focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={loadingCraft}
+                      onClick={() => void handleCraftSubmit()}
+                      className="inline-flex h-10 items-center gap-2 rounded-full bg-[#0B57D0] px-5 text-sm font-medium text-white transition-colors hover:bg-[#0842A0] disabled:opacity-60 whitespace-nowrap shrink-0"
+                    >
+                      {loadingCraft ? (
+                        <>
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                          Building prompt...
+                        </>
+                      ) : showPracticeBox && userDraft.trim() ? (
+                        'Check my attempt & craft prompt'
+                      ) : (
+                        'Build my clear prompt'
+                      )}
+                    </button>
+
+                    {clarifyData.looksLikeCode && (
+                      <button
+                        type="button"
+                        onClick={() => onJumpToCodeCheck(clarifyData.understoodSummary, submittedText)}
+                        className="inline-flex h-10 items-center gap-1.5 rounded-full px-4 text-xs font-medium text-[#0B57D0] hover:bg-[#E8F0FE] whitespace-nowrap shrink-0"
+                      >
+                        <Code2 className="h-4 w-4" aria-hidden="true" />
+                        Open in Code Check
+                      </button>
+                    )}
                   </div>
                 </div>
-              ))}
+              ) : (
+                <p className="text-xs text-[#5F6368]">
+                  Confirmed:{' '}
+                  <span className="font-medium text-[#1F1F1F]">
+                    {selectedMeaningId === 'custom'
+                      ? customMeaning
+                      : clarifyData.possibleMeanings.find((m) => m.id === selectedMeaningId)?.title}
+                  </span>
+                </p>
+              )}
             </div>
+          </div>
+        )}
 
-            <div className="rounded-xl bg-[#EFF6FF] p-5">
-              <p className="text-xs font-semibold text-[#0B5CAB]">One habit to remember next time</p>
-              <p className="mt-1.5 text-base font-medium text-[#0F172A]">{craftedData.oneTipToRemember}</p>
+        {/* Assistant Step 3: Clear crafted prompt + teaching breakdown */}
+        {step === 3 && craftedData && (
+          <div className="animate-fade-up flex items-start gap-3.5">
+            <BrandMark size="md" />
+            <div className="min-w-0 flex-1 space-y-6">
+              {craftedData.hasPracticeFeedback && userDraft.trim() && (
+                <div className="space-y-2.5">
+                  <MeaningMeter
+                    score={craftedData.practiceScore}
+                    status={craftedData.practiceStatus}
+                    label={craftedData.practiceVerdict}
+                  />
+                  <p className="text-sm leading-relaxed text-[#444746]">
+                    {craftedData.practiceSummary}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-3">
+                <p className="text-[15px] leading-relaxed text-[#1F1F1F]">
+                  {craftedData.simpleExplanation}
+                </p>
+
+                {/* ChatGPT-style integrated header card for ready-to-copy prompt */}
+                <div className="overflow-hidden rounded-2xl border border-[#DCE1E8] bg-[#FFFFFF]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E6EAF0] bg-[#F5F7FA] px-4 py-2">
+                    <span className="text-xs font-medium text-[#444746]">
+                      Clear prompt (ready to copy)
+                    </span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyPrompt()}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#444746] transition-colors hover:bg-[#E6EBF2] hover:text-[#1F1F1F] whitespace-nowrap shrink-0"
+                      >
+                        {copied ? (
+                          <>
+                            <Check className="h-3.5 w-3.5 text-[#047857]" aria-hidden="true" />
+                            Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                            Copy
+                          </>
+                        )}
+                      </button>
+
+                      {readAloudSupported && (
+                        <button
+                          type="button"
+                          onClick={() => handleReadAloud(craftedData.craftedPrompt)}
+                          className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#444746] transition-colors hover:bg-[#E6EBF2] hover:text-[#1F1F1F] whitespace-nowrap shrink-0"
+                        >
+                          {speaking ? (
+                            <>
+                              <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                              Stop
+                            </>
+                          ) : (
+                            <>
+                              <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              Listen
+                            </>
+                          )}
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={handleSaveToNotebook}
+                        disabled={saved}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[#444746] transition-colors hover:bg-[#E6EBF2] hover:text-[#1F1F1F] disabled:text-[#047857] whitespace-nowrap shrink-0"
+                      >
+                        {saved ? (
+                          <>
+                            <BookmarkCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                            Saved
+                          </>
+                        ) : (
+                          <>
+                            <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                            Save
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                  <p className="whitespace-pre-wrap p-5 text-[15px] leading-relaxed text-[#1F1F1F]">
+                    {craftedData.craftedPrompt}
+                  </p>
+                </div>
+
+                {/* Secondary quick actions */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handlePreviewAiReply()}
+                    disabled={loadingPreview}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[#EDF4FF] px-4 text-xs font-medium text-[#0B57D0] transition-colors hover:bg-[#DCE8FC] disabled:opacity-60 whitespace-nowrap shrink-0"
+                  >
+                    {loadingPreview ? (
+                      <>
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                        Previewing...
+                      </>
+                    ) : (
+                      'Test with AI'
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleStartOver}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-medium text-[#5F6368] transition-colors hover:bg-[#F0F4F9] hover:text-[#1F1F1F] whitespace-nowrap shrink-0"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    Start new
+                  </button>
+                </div>
+              </div>
+
+              {aiPreview && (
+                <div className="animate-fade-up space-y-1.5 border-t border-[#E8EAED] pt-4">
+                  <p className="text-xs font-medium text-[#5F6368]">Sample AI reply</p>
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed text-[#1F1F1F]">
+                    {aiPreview}
+                  </p>
+                </div>
+              )}
+
+              {/* Compact open teaching breakdown */}
+              <div className="space-y-3 border-t border-[#E8EAED] pt-5">
+                <p className="text-sm font-semibold text-[#1F1F1F]">Why this prompt works better</p>
+                <div className="divide-y divide-[#F0F4F9]">
+                  {craftedData.parts.map((part, idx) => (
+                    <div key={`${part.label}-${idx}`} className="py-3 text-sm">
+                      <p className="font-medium text-[#1F1F1F]">
+                        {part.label}
+                        <span className="ml-2 font-normal text-[#5F6368]">
+                          “{part.fromYourWords}” →{' '}
+                          <span className="font-medium text-[#0B57D0]">“{part.improvedPart}”</span>
+                        </span>
+                      </p>
+                      <p className="mt-1 text-xs text-[#5F6368]">{part.whyItHelps}</p>
+                    </div>
+                  ))}
+                </div>
+                <p className="rounded-xl bg-[#E8F0FE]/60 px-4 py-3 text-xs text-[#0842A0]">
+                  <strong>Tip to remember:</strong> {craftedData.oneTipToRemember}
+                </p>
+              </div>
             </div>
-          </section>
+          </div>
+        )}
+
+        {error && (
+          <div role="alert" className="rounded-2xl bg-[#FCE8E6] px-4 py-3 text-sm text-[#B3261E]">
+            {error}
+          </div>
+        )}
+
+        <div ref={threadEndRef} />
+      </div>
+
+      {/* Pinned bottom composer like ChatGPT / Gemini */}
+      <div className="sticky bottom-0 bg-gradient-to-t from-[#FFFFFF] via-[#FFFFFF] to-[#FFFFFF]/80 px-4 pb-4 pt-3">
+        <div className="mx-auto max-w-3xl space-y-2">
+          {composer}
+          <p className="text-center text-[11px] text-[#747775]">
+            PlainAsk is developing and uses AI (can make mistakes). Do not enter passwords or
+            private IDs.
+          </p>
         </div>
-      )}
+      </div>
     </div>
   );
 }
