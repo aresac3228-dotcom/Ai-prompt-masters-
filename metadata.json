@@ -1,0 +1,6 @@
+{
+  "name": "PlainAsk",
+  "description": "A patient, step-by-step AI guide that turns everyday speech into clear prompts, checks your code or wording for meaning, and helps you learn with gentle tutorials.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
